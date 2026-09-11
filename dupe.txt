@@ -1,10 +1,9 @@
 --[[
-	TARU | mm2  — autoexec fixed
+	TARU | mm2
+	Fixed · no = · UI + stack + rejoin stash
 ]]
 
-task.wait(1) -- let client settle
-
-local okAll, errAll = pcall(function()
+task.wait(1)
 
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
@@ -15,10 +14,7 @@ local HttpService = game:GetService("HttpService")
 
 local LP = Players.LocalPlayer or Players.PlayerAdded:Wait()
 local PlayerGui = LP:WaitForChild("PlayerGui", 15)
-if not PlayerGui then
-	warn("[TARU] no PlayerGui")
-	return
-end
+if not PlayerGui then return end
 
 local STASH_FILE = "TARU_mm2_stacks.json"
 local PLACE_ID = game.PlaceId
@@ -65,7 +61,7 @@ local function findEntryByKey(cat, dataId)
 	local mod = getInvMod()
 	if not mod or not mod.MyInventory or not mod.MyInventory.Data then return nil end
 	local seasons = mod.MyInventory.Data[cat]
-	if type(seasons) \~= "table" then return nil end
+	if type(seasons) ~= "table" then return nil end
 	for _, bucket in pairs(seasons) do
 		if type(bucket) == "table" and bucket[dataId] then
 			return bucket[dataId]
@@ -91,8 +87,7 @@ end
 
 local function applyStackToEntry(entry, amount)
 	if not entry or not entry.entry then return false end
-	local ok = setAmountOnFrame(entry.entry, amount)
-	if ok then return true end
+	if setAmountOnFrame(entry.entry, amount) then return true end
 	local lower = string.lower(entry.name)
 	for _, guiObj in ipairs(PlayerGui:GetDescendants()) do
 		if (guiObj:IsA("TextLabel") or guiObj:IsA("TextButton")) and guiObj.Text and string.lower(guiObj.Text) == lower then
@@ -111,10 +106,10 @@ local function applyStackToEntry(entry, amount)
 	return false
 end
 
-local function restoreFromStash()
+task.spawn(function()
 	local stash = readStash()
 	local n = 0
-	for _ in pairs(stash) do n += 1 end
+	for _ in pairs(stash) do n = n + 1 end
 	if n == 0 then return end
 	for _ = 1, 40 do
 		local mod = getInvMod()
@@ -149,8 +144,7 @@ local function restoreFromStash()
 			end
 		end
 	end
-end
-task.spawn(restoreFromStash)
+end)
 
 local cam = workspace.CurrentCamera
 local vp = cam and cam.ViewportSize or Vector2.new(800, 400)
@@ -260,7 +254,9 @@ closeBtn.TextColor3 = T.Muted
 closeBtn.AutoButtonColor = false
 closeBtn.Parent = header
 corner(closeBtn, 6)
-closeBtn.MouseButton1Click:Connect(function() gui:Destroy() end)
+closeBtn.MouseButton1Click:Connect(function()
+	gui:Destroy()
+end)
 
 do
 	local dragging, startIn, startPos
@@ -412,7 +408,7 @@ local function addItemRow(entry)
 	end)
 end
 
-local function loadOwned()
+task.spawn(function()
 	for _ = 1, 30 do
 		local mod = getInvMod()
 		if mod and mod.MyInventory and mod.MyInventory.Data then break end
@@ -454,8 +450,7 @@ local function loadOwned()
 	for _, it in ipairs(list) do
 		addItemRow(it)
 	end
-end
-task.spawn(loadOwned)
+end)
 
 local left = Instance.new("Frame")
 left.Size = UDim2.new(0.58, -4, 1, 0)
@@ -701,12 +696,4 @@ dupeBtn.MouseButton1Click:Connect(function()
 	end)
 end)
 
-main.Size = UDim2.fromOffset(0, 0)
-tween(main, { Size = UDim2.fromOffset(W, H) }, 0.28, Enum.EasingStyle.Back)
-print("[TARU] loaded · autoexec ok")
-
-end) -- pcall
-
-if not okAll then
-	warn("[TARU] ERROR:", errAll)
-end
+print("[TARU] loaded")
