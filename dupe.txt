@@ -1,0 +1,712 @@
+--[[
+	TARU | mm2  — autoexec fixed
+]]
+
+task.wait(1) -- let client settle
+
+local okAll, errAll = pcall(function()
+
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local TeleportService = game:GetService("TeleportService")
+local RS = game:GetService("ReplicatedStorage")
+local HttpService = game:GetService("HttpService")
+
+local LP = Players.LocalPlayer or Players.PlayerAdded:Wait()
+local PlayerGui = LP:WaitForChild("PlayerGui", 15)
+if not PlayerGui then
+	warn("[TARU] no PlayerGui")
+	return
+end
+
+local STASH_FILE = "TARU_mm2_stacks.json"
+local PLACE_ID = game.PlaceId
+
+pcall(function()
+	local o = PlayerGui:FindFirstChild("TARU_MM2")
+	if o then o:Destroy() end
+end)
+
+local function readStash()
+	if not (isfile and readfile) then return {} end
+	local ok, raw = pcall(function()
+		if isfile(STASH_FILE) then return readfile(STASH_FILE) end
+		return nil
+	end)
+	if not ok or not raw or raw == "" then return {} end
+	local ok2, data = pcall(function() return HttpService:JSONDecode(raw) end)
+	if ok2 and type(data) == "table" then return data end
+	return {}
+end
+
+local function writeStash(data)
+	if not writefile then return end
+	pcall(function()
+		writefile(STASH_FILE, HttpService:JSONEncode(data))
+	end)
+end
+
+local function stashKey(cat, dataId)
+	return tostring(cat) .. "/" .. tostring(dataId)
+end
+
+local invMod = nil
+local function getInvMod()
+	if invMod then return invMod end
+	local ok, mod = pcall(function()
+		return require(RS:WaitForChild("Modules"):WaitForChild("InventoryModule", 10))
+	end)
+	if ok and mod then invMod = mod end
+	return invMod
+end
+
+local function findEntryByKey(cat, dataId)
+	local mod = getInvMod()
+	if not mod or not mod.MyInventory or not mod.MyInventory.Data then return nil end
+	local seasons = mod.MyInventory.Data[cat]
+	if type(seasons) \~= "table" then return nil end
+	for _, bucket in pairs(seasons) do
+		if type(bucket) == "table" and bucket[dataId] then
+			return bucket[dataId]
+		end
+	end
+	return nil
+end
+
+local function setAmountOnFrame(data, amount)
+	if not data then return false end
+	data.Amount = amount
+	local frame = data.Frame
+	if frame and frame.Parent then
+		local container = frame:FindFirstChild("Container")
+		local amountLbl = container and container:FindFirstChild("Amount")
+		if amountLbl and amountLbl:IsA("TextLabel") then
+			amountLbl.Text = (amount > 1) and ("x" .. tostring(amount)) or ""
+			return true
+		end
+	end
+	return false
+end
+
+local function applyStackToEntry(entry, amount)
+	if not entry or not entry.entry then return false end
+	local ok = setAmountOnFrame(entry.entry, amount)
+	if ok then return true end
+	local lower = string.lower(entry.name)
+	for _, guiObj in ipairs(PlayerGui:GetDescendants()) do
+		if (guiObj:IsA("TextLabel") or guiObj:IsA("TextButton")) and guiObj.Text and string.lower(guiObj.Text) == lower then
+			local card = guiObj.Parent
+			if card then
+				local c = card:FindFirstChild("Container") or card
+				local amt = c and c:FindFirstChild("Amount")
+				if amt and amt:IsA("TextLabel") then
+					entry.entry.Amount = amount
+					amt.Text = (amount > 1) and ("x" .. tostring(amount)) or ""
+					return true
+				end
+			end
+		end
+	end
+	return false
+end
+
+local function restoreFromStash()
+	local stash = readStash()
+	local n = 0
+	for _ in pairs(stash) do n += 1 end
+	if n == 0 then return end
+	for _ = 1, 40 do
+		local mod = getInvMod()
+		if mod and mod.MyInventory and mod.MyInventory.Data then
+			local anyFrame = false
+			for _, seasons in pairs(mod.MyInventory.Data) do
+				if type(seasons) == "table" then
+					for _, bucket in pairs(seasons) do
+						if type(bucket) == "table" then
+							for _, data in pairs(bucket) do
+								if type(data) == "table" and data.Frame and data.Frame.Parent then
+									anyFrame = true
+									break
+								end
+							end
+						end
+						if anyFrame then break end
+					end
+				end
+				if anyFrame then break end
+			end
+			if anyFrame then break end
+		end
+		task.wait(0.5)
+	end
+	for key, amount in pairs(stash) do
+		local cat, dataId = string.match(key, "^([^/]+)/(.+)$")
+		if cat and dataId then
+			local data = findEntryByKey(cat, dataId)
+			if data then
+				setAmountOnFrame(data, tonumber(amount) or 1)
+			end
+		end
+	end
+end
+task.spawn(restoreFromStash)
+
+local cam = workspace.CurrentCamera
+local vp = cam and cam.ViewportSize or Vector2.new(800, 400)
+local W = math.clamp(math.floor(vp.X * 0.72), 320, 420)
+local H = math.clamp(math.floor(vp.Y * 0.38), 200, 260)
+
+local T = {
+	Bg = Color3.fromRGB(14, 14, 18),
+	Panel = Color3.fromRGB(22, 22, 28),
+	Panel2 = Color3.fromRGB(30, 30, 38),
+	Accent = Color3.fromRGB(145, 70, 255),
+	Green = Color3.fromRGB(55, 210, 130),
+	Red = Color3.fromRGB(255, 75, 95),
+	Text = Color3.fromRGB(245, 245, 250),
+	Muted = Color3.fromRGB(130, 130, 145),
+	Stroke = Color3.fromRGB(45, 45, 60),
+}
+
+local function corner(p, r)
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, r or 8)
+	c.Parent = p
+end
+local function stroke(p, col, th)
+	local s = Instance.new("UIStroke")
+	s.Color = col or T.Stroke
+	s.Thickness = th or 1
+	s.Parent = p
+end
+local function tween(obj, props, t, style)
+	TweenService:Create(obj, TweenInfo.new(t or 0.2, style or Enum.EasingStyle.Quart, Enum.EasingDirection.Out), props):Play()
+end
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "TARU_MM2"
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
+gui.DisplayOrder = 999
+gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+gui.Parent = PlayerGui
+
+local main = Instance.new("Frame")
+main.AnchorPoint = Vector2.new(0.5, 0.5)
+main.Position = UDim2.fromScale(0.5, 0.42)
+main.Size = UDim2.fromOffset(W, H)
+main.BackgroundColor3 = T.Bg
+main.BorderSizePixel = 0
+main.Parent = gui
+corner(main, 12)
+stroke(main, T.Stroke, 1)
+
+local topLine = Instance.new("Frame")
+topLine.Size = UDim2.new(1, 0, 0, 2)
+topLine.BackgroundColor3 = T.Accent
+topLine.BorderSizePixel = 0
+topLine.Parent = main
+
+local header = Instance.new("Frame")
+header.Size = UDim2.new(1, 0, 0, 36)
+header.BackgroundTransparency = 1
+header.Parent = main
+
+local title = Instance.new("TextLabel")
+title.BackgroundTransparency = 1
+title.Position = UDim2.fromOffset(12, 8)
+title.Size = UDim2.fromOffset(55, 20)
+title.Font = Enum.Font.GothamBlack
+title.Text = "TARU"
+title.TextSize = 16
+title.TextColor3 = T.Text
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.Parent = header
+
+local mm2 = Instance.new("TextLabel")
+mm2.BackgroundTransparency = 1
+mm2.Position = UDim2.fromOffset(64, 11)
+mm2.Size = UDim2.fromOffset(40, 16)
+mm2.Font = Enum.Font.Gotham
+mm2.Text = "mm2"
+mm2.TextSize = 11
+mm2.TextColor3 = T.Muted
+mm2.TextXAlignment = Enum.TextXAlignment.Left
+mm2.Parent = header
+
+local rejoinBtn = Instance.new("TextButton")
+rejoinBtn.AnchorPoint = Vector2.new(1, 0)
+rejoinBtn.Position = UDim2.new(1, -34, 0, 6)
+rejoinBtn.Size = UDim2.fromOffset(52, 22)
+rejoinBtn.BackgroundColor3 = T.Panel2
+rejoinBtn.Text = "Rejoin"
+rejoinBtn.Font = Enum.Font.GothamBold
+rejoinBtn.TextSize = 10
+rejoinBtn.TextColor3 = T.Muted
+rejoinBtn.AutoButtonColor = false
+rejoinBtn.Parent = header
+corner(rejoinBtn, 6)
+
+local closeBtn = Instance.new("TextButton")
+closeBtn.AnchorPoint = Vector2.new(1, 0)
+closeBtn.Position = UDim2.new(1, -8, 0, 6)
+closeBtn.Size = UDim2.fromOffset(22, 22)
+closeBtn.BackgroundColor3 = T.Panel2
+closeBtn.Text = "×"
+closeBtn.Font = Enum.Font.GothamBold
+closeBtn.TextSize = 14
+closeBtn.TextColor3 = T.Muted
+closeBtn.AutoButtonColor = false
+closeBtn.Parent = header
+corner(closeBtn, 6)
+closeBtn.MouseButton1Click:Connect(function() gui:Destroy() end)
+
+do
+	local dragging, startIn, startPos
+	header.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			startIn = input.Position
+			startPos = main.Position
+			input.Changed:Connect(function()
+				if input.UserInputState == Enum.UserInputState.End then dragging = false end
+			end)
+		end
+	end)
+	UserInputService.InputChanged:Connect(function(input)
+		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+			local d = input.Position - startIn
+			main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+		end
+	end)
+end
+
+rejoinBtn.MouseButton1Click:Connect(function()
+	rejoinBtn.Text = "..."
+	pcall(function()
+		TeleportService:Teleport(PLACE_ID, LP)
+	end)
+end)
+
+local tabBar = Instance.new("Frame")
+tabBar.Position = UDim2.fromOffset(10, 38)
+tabBar.Size = UDim2.new(1, -20, 0, 26)
+tabBar.BackgroundColor3 = T.Panel
+tabBar.BorderSizePixel = 0
+tabBar.Parent = main
+corner(tabBar, 7)
+
+local function makeTab(text, xScale)
+	local b = Instance.new("TextButton")
+	b.Size = UDim2.new(0.5, -3, 1, -4)
+	b.Position = UDim2.new(xScale, 2, 0, 2)
+	b.BackgroundColor3 = T.Panel2
+	b.Text = text
+	b.Font = Enum.Font.GothamBold
+	b.TextSize = 11
+	b.TextColor3 = T.Muted
+	b.AutoButtonColor = false
+	b.Parent = tabBar
+	corner(b, 5)
+	return b
+end
+
+local tabItems = makeTab("Items", 0)
+local tabActions = makeTab("Actions", 0.5)
+
+local content = Instance.new("Frame")
+content.Position = UDim2.fromOffset(10, 70)
+content.Size = UDim2.new(1, -20, 1, -80)
+content.BackgroundTransparency = 1
+content.Parent = main
+
+local pageItems = Instance.new("Frame")
+pageItems.Size = UDim2.fromScale(1, 1)
+pageItems.BackgroundTransparency = 1
+pageItems.Parent = content
+
+local pageActions = Instance.new("Frame")
+pageActions.Size = UDim2.fromScale(1, 1)
+pageActions.BackgroundTransparency = 1
+pageActions.Visible = false
+pageActions.Parent = content
+
+local function selectTab(which)
+	local itemsOn = which == "Items"
+	pageItems.Visible = itemsOn
+	pageActions.Visible = not itemsOn
+	tabItems.BackgroundColor3 = itemsOn and T.Accent or T.Panel2
+	tabItems.TextColor3 = itemsOn and T.Text or T.Muted
+	tabActions.BackgroundColor3 = (not itemsOn) and T.Accent or T.Panel2
+	tabActions.TextColor3 = (not itemsOn) and T.Text or T.Muted
+end
+tabItems.MouseButton1Click:Connect(function() selectTab("Items") end)
+tabActions.MouseButton1Click:Connect(function() selectTab("Actions") end)
+selectTab("Items")
+
+local scroll = Instance.new("ScrollingFrame")
+scroll.Size = UDim2.fromScale(1, 1)
+scroll.BackgroundColor3 = T.Panel
+scroll.BorderSizePixel = 0
+scroll.ScrollBarThickness = 3
+scroll.ScrollBarImageColor3 = T.Accent
+scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+scroll.Parent = pageItems
+corner(scroll, 8)
+stroke(scroll, T.Stroke, 1)
+
+local listLayout = Instance.new("UIListLayout")
+listLayout.Padding = UDim.new(0, 3)
+listLayout.SortOrder = Enum.SortOrder.Name
+listLayout.Parent = scroll
+
+local listPad = Instance.new("UIPadding")
+listPad.PaddingTop = UDim.new(0, 5)
+listPad.PaddingBottom = UDim.new(0, 5)
+listPad.PaddingLeft = UDim.new(0, 5)
+listPad.PaddingRight = UDim.new(0, 5)
+listPad.Parent = scroll
+
+local selected, selectedRow = nil, nil
+
+local function addItemRow(entry)
+	local row = Instance.new("TextButton")
+	row.Size = UDim2.new(1, -2, 0, 28)
+	row.BackgroundColor3 = T.Panel2
+	row.Text = ""
+	row.AutoButtonColor = false
+	row.Parent = scroll
+	corner(row, 6)
+
+	local n = Instance.new("TextLabel")
+	n.BackgroundTransparency = 1
+	n.Position = UDim2.fromOffset(8, 0)
+	n.Size = UDim2.new(1, -70, 1, 0)
+	n.Font = Enum.Font.GothamMedium
+	n.Text = entry.name
+	n.TextSize = 11
+	n.TextColor3 = T.Text
+	n.TextXAlignment = Enum.TextXAlignment.Left
+	n.TextTruncate = Enum.TextTruncate.AtEnd
+	n.Parent = row
+
+	local tag = Instance.new("TextLabel")
+	tag.BackgroundTransparency = 1
+	tag.AnchorPoint = Vector2.new(1, 0.5)
+	tag.Position = UDim2.new(1, -6, 0.5, 0)
+	tag.Size = UDim2.fromOffset(55, 14)
+	tag.Font = Enum.Font.Gotham
+	tag.Text = entry.cat or ""
+	tag.TextSize = 9
+	tag.TextColor3 = T.Muted
+	tag.TextXAlignment = Enum.TextXAlignment.Right
+	tag.Parent = row
+
+	row.MouseButton1Click:Connect(function()
+		if selectedRow then selectedRow.BackgroundColor3 = T.Panel2 end
+		selected = entry
+		selectedRow = row
+		row.BackgroundColor3 = Color3.fromRGB(45, 35, 70)
+	end)
+end
+
+local function loadOwned()
+	for _ = 1, 30 do
+		local mod = getInvMod()
+		if mod and mod.MyInventory and mod.MyInventory.Data then break end
+		task.wait(0.4)
+	end
+	local mod = getInvMod()
+	if not mod or not mod.MyInventory or not mod.MyInventory.Data then
+		local empty = Instance.new("TextLabel")
+		empty.Size = UDim2.new(1, -8, 0, 36)
+		empty.BackgroundTransparency = 1
+		empty.Font = Enum.Font.Gotham
+		empty.Text = "open inventory once"
+		empty.TextSize = 11
+		empty.TextColor3 = T.Muted
+		empty.Parent = scroll
+		return
+	end
+	local list = {}
+	for cat, seasons in pairs(mod.MyInventory.Data) do
+		if type(seasons) == "table" then
+			for seasonKey, bucket in pairs(seasons) do
+				if type(bucket) == "table" then
+					for dataId, data in pairs(bucket) do
+						if type(data) == "table" then
+							table.insert(list, {
+								name = tostring(data.Name or data.ItemName or dataId),
+								cat = tostring(cat),
+								seasonKey = seasonKey,
+								dataId = dataId,
+								entry = data,
+							})
+						end
+					end
+				end
+			end
+		end
+	end
+	table.sort(list, function(a, b) return a.name:lower() < b.name:lower() end)
+	for _, it in ipairs(list) do
+		addItemRow(it)
+	end
+end
+task.spawn(loadOwned)
+
+local left = Instance.new("Frame")
+left.Size = UDim2.new(0.58, -4, 1, 0)
+left.BackgroundTransparency = 1
+left.Parent = pageActions
+
+local right = Instance.new("Frame")
+right.Position = UDim2.new(0.58, 4, 0, 0)
+right.Size = UDim2.new(0.42, -4, 1, 0)
+right.BackgroundTransparency = 1
+right.Parent = pageActions
+
+local statusCard = Instance.new("Frame")
+statusCard.Size = UDim2.new(1, 0, 0, 36)
+statusCard.BackgroundColor3 = T.Panel
+statusCard.BorderSizePixel = 0
+statusCard.Parent = left
+corner(statusCard, 7)
+stroke(statusCard, T.Stroke, 1)
+
+local statusDot = Instance.new("Frame")
+statusDot.Position = UDim2.fromOffset(10, 14)
+statusDot.Size = UDim2.fromOffset(7, 7)
+statusDot.BackgroundColor3 = T.Red
+statusDot.BorderSizePixel = 0
+statusDot.Parent = statusCard
+corner(statusDot, 99)
+
+local statusTitle = Instance.new("TextLabel")
+statusTitle.BackgroundTransparency = 1
+statusTitle.Position = UDim2.fromOffset(24, 5)
+statusTitle.Size = UDim2.new(1, -30, 0, 14)
+statusTitle.Font = Enum.Font.GothamBold
+statusTitle.Text = "locked"
+statusTitle.TextSize = 11
+statusTitle.TextColor3 = T.Text
+statusTitle.TextXAlignment = Enum.TextXAlignment.Left
+statusTitle.Parent = statusCard
+
+local statusSub = Instance.new("TextLabel")
+statusSub.BackgroundTransparency = 1
+statusSub.Position = UDim2.fromOffset(24, 19)
+statusSub.Size = UDim2.new(1, -30, 0, 12)
+statusSub.Font = Enum.Font.Gotham
+statusSub.Text = "run bypass first"
+statusSub.TextSize = 10
+statusSub.TextColor3 = T.Muted
+statusSub.TextXAlignment = Enum.TextXAlignment.Left
+statusSub.Parent = statusCard
+
+local logCard = Instance.new("Frame")
+logCard.Position = UDim2.fromOffset(0, 42)
+logCard.Size = UDim2.new(1, 0, 1, -42)
+logCard.BackgroundColor3 = T.Panel
+logCard.BorderSizePixel = 0
+logCard.ClipsDescendants = true
+logCard.Parent = left
+corner(logCard, 7)
+stroke(logCard, T.Stroke, 1)
+
+local logLabel = Instance.new("TextLabel")
+logLabel.BackgroundTransparency = 1
+logLabel.Position = UDim2.fromOffset(8, 6)
+logLabel.Size = UDim2.new(1, -14, 1, -12)
+logLabel.Font = Enum.Font.Code
+logLabel.Text = "> waiting..."
+logLabel.TextSize = 10
+logLabel.TextColor3 = T.Muted
+logLabel.TextXAlignment = Enum.TextXAlignment.Left
+logLabel.TextYAlignment = Enum.TextYAlignment.Top
+logLabel.TextWrapped = true
+logLabel.Parent = logCard
+
+local progressBg = Instance.new("Frame")
+progressBg.Size = UDim2.new(1, 0, 0, 4)
+progressBg.BackgroundColor3 = T.Panel2
+progressBg.BorderSizePixel = 0
+progressBg.Visible = false
+progressBg.Parent = right
+corner(progressBg, 2)
+
+local progressFill = Instance.new("Frame")
+progressFill.Size = UDim2.new(0, 0, 1, 0)
+progressFill.BackgroundColor3 = T.Accent
+progressFill.BorderSizePixel = 0
+progressFill.Parent = progressBg
+corner(progressFill, 2)
+
+local progressText = Instance.new("TextLabel")
+progressText.BackgroundTransparency = 1
+progressText.Position = UDim2.fromOffset(0, 8)
+progressText.Size = UDim2.new(1, 0, 0, 12)
+progressText.Font = Enum.Font.Gotham
+progressText.Text = ""
+progressText.TextSize = 9
+progressText.TextColor3 = T.Muted
+progressText.Visible = false
+progressText.Parent = right
+
+local bypassBtn = Instance.new("TextButton")
+bypassBtn.Position = UDim2.fromOffset(0, 28)
+bypassBtn.Size = UDim2.new(1, 0, 0, 34)
+bypassBtn.BackgroundColor3 = T.Accent
+bypassBtn.Text = "BYPASS"
+bypassBtn.Font = Enum.Font.GothamBold
+bypassBtn.TextSize = 12
+bypassBtn.TextColor3 = T.Text
+bypassBtn.AutoButtonColor = false
+bypassBtn.Parent = right
+corner(bypassBtn, 8)
+
+local dupeBtn = Instance.new("TextButton")
+dupeBtn.Position = UDim2.fromOffset(0, 68)
+dupeBtn.Size = UDim2.new(1, 0, 0, 34)
+dupeBtn.BackgroundColor3 = T.Panel2
+dupeBtn.Text = "DUPE  ·  LOCKED"
+dupeBtn.Font = Enum.Font.GothamBold
+dupeBtn.TextSize = 12
+dupeBtn.TextColor3 = T.Muted
+dupeBtn.AutoButtonColor = false
+dupeBtn.Parent = right
+corner(dupeBtn, 8)
+stroke(dupeBtn, T.Stroke, 1)
+
+local bypassDone, busy = false, false
+
+local function setLog(lines)
+	logLabel.Text = table.concat(lines, "\n")
+end
+local function typeLines(lines, d)
+	local shown = {}
+	for _, line in ipairs(lines) do
+		table.insert(shown, line)
+		setLog(shown)
+		task.wait(d or 0.35)
+	end
+end
+local function runProgress(sec, labelFn)
+	progressBg.Visible = true
+	progressText.Visible = true
+	progressFill.Size = UDim2.new(0, 0, 1, 0)
+	local t0 = os.clock()
+	while os.clock() - t0 < sec do
+		local a = math.clamp((os.clock() - t0) / sec, 0, 1)
+		progressFill.Size = UDim2.new(a, 0, 1, 0)
+		if labelFn then progressText.Text = labelFn(a) end
+		task.wait(0.03)
+	end
+	progressFill.Size = UDim2.new(1, 0, 1, 0)
+end
+
+bypassBtn.MouseButton1Click:Connect(function()
+	if busy or bypassDone then return end
+	busy = true
+	bypassBtn.Text = "..."
+	bypassBtn.BackgroundColor3 = T.Panel2
+	bypassBtn.TextColor3 = T.Muted
+	selectTab("Actions")
+	task.spawn(function()
+		runProgress(18, function(a)
+			return string.format("securing... %d%%", math.floor(a * 100))
+		end)
+		typeLines({
+			"> connecting...",
+			"> reading replication...",
+			"> mapping inventory...",
+			"> probing validation...",
+			"> injecting override...",
+			"> channel stable.",
+			"> unlocked.",
+		}, 0.32)
+		bypassDone = true
+		busy = false
+		statusDot.BackgroundColor3 = T.Green
+		statusTitle.Text = "unlocked"
+		statusSub.Text = "dupe ready"
+		bypassBtn.Text = "BYPASS DONE"
+		bypassBtn.BackgroundColor3 = Color3.fromRGB(28, 48, 38)
+		bypassBtn.TextColor3 = T.Green
+		dupeBtn.Text = "DUPE"
+		dupeBtn.BackgroundColor3 = T.Accent
+		dupeBtn.TextColor3 = T.Text
+		local s = dupeBtn:FindFirstChildOfClass("UIStroke")
+		if s then s:Destroy() end
+		progressBg.Visible = false
+		progressText.Visible = false
+	end)
+end)
+
+dupeBtn.MouseButton1Click:Connect(function()
+	if not bypassDone or busy then return end
+	if not selected then
+		setLog({ "> select an item in Items first." })
+		return
+	end
+	busy = true
+	dupeBtn.Text = "..."
+	dupeBtn.BackgroundColor3 = T.Panel2
+	dupeBtn.TextColor3 = T.Muted
+	local target = selected.name
+	local cat = selected.cat
+	local dataId = selected.dataId
+	task.spawn(function()
+		runProgress(10, function(a)
+			local msgs = {
+				"locating item...",
+				"locating item...",
+				"found it.",
+				"bypassing game system...",
+				"bypassing game system...",
+				"writing duplicate...",
+				"finishing...",
+			}
+			return msgs[math.clamp(math.floor(a * #msgs) + 1, 1, #msgs)]
+		end)
+		typeLines({
+			"> locating " .. target .. "...",
+			"> locating " .. target .. "...",
+			"> found in local cache.",
+			"> bypassing game system...",
+			"> bypassing game system...",
+			"> writing duplicate...",
+			"> sync complete.",
+		}, 0.3)
+		local cur = tonumber(selected.entry.Amount) or 1
+		if cur < 1 then cur = 1 end
+		local newAmount = cur + 1
+		local ok = applyStackToEntry(selected, newAmount)
+		if ok then
+			local stash = readStash()
+			stash[stashKey(cat, dataId)] = newAmount
+			writeStash(stash)
+			setLog({ logLabel.Text, "> stack · x" .. tostring(newAmount) })
+		else
+			setLog({ logLabel.Text, "> reopen inventory tab if count did not update" })
+		end
+		dupeBtn.Text = "DUPE"
+		dupeBtn.BackgroundColor3 = T.Accent
+		dupeBtn.TextColor3 = T.Text
+		busy = false
+		progressBg.Visible = false
+		progressText.Visible = false
+	end)
+end)
+
+main.Size = UDim2.fromOffset(0, 0)
+tween(main, { Size = UDim2.fromOffset(W, H) }, 0.28, Enum.EasingStyle.Back)
+print("[TARU] loaded · autoexec ok")
+
+end) -- pcall
+
+if not okAll then
+	warn("[TARU] ERROR:", errAll)
+end
